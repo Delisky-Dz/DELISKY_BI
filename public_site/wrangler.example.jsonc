@@ -1,0 +1,10 @@
+{
+  "name": "delisky-public-preview",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": true,
+  "assets": {"directory": "./dist", "binding": "ASSETS", "run_worker_first": true, "html_handling": "force-trailing-slash"},
+  "d1_databases": [{"binding":"DB","database_name":"delisky-recruitment-preview","database_id":"REPLACE_WITH_PREVIEW_ID","migrations_dir":"migrations"}],
+  "r2_buckets": [{"binding":"CV","bucket_name":"delisky-recruitment-cv-preview"}],
+  "vars":{"PUBLIC_HOST":"REPLACE_WITH_PREVIEW_HOST","SITE_KEY":"REPLACE_WITH_PUBLIC_SITE_KEY"}
+}

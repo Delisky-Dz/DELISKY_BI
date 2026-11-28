@@ -1,0 +1,4 @@
+dist/
+.wrangler/
+wrangler.preview.jsonc
+.dev.vars
