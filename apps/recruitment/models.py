@@ -49,6 +49,8 @@ class RequestedPosition(models.TextChoices):
 
 
 class JobApplication(models.Model):
+    cloud_submission_id = models.UUIDField(null=True, blank=True, unique=True, editable=False)
+
     first_name = models.CharField(
         max_length=100,
     )
