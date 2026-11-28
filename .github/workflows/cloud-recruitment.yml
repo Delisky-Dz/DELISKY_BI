@@ -70,12 +70,14 @@ jobs:
       - run: python public_site/build.py
       - run: python manage.py makemigrations --check --dry-run --settings=config.settings.development
       - run: python manage.py test apps.recruitment --settings=config.settings.development
-      - run: python manage.py test --settings=config.settings.development
 
       - name: Exercise workerd with local D1 and private R2
         run: |
           npm install --no-save --no-package-lock miniflare@4 wrangler@4 playwright-core@1
-          node public_site/runtime.test.mjs
+          PGHOST=127.0.0.1 PGUSER=postgres PGPASSWORD=postgres createdb delisky_bi
+          export SSL_CERT_FILE="$RUNNER_TEMP/staging-ca.pem" TEST_TLS_KEY="$RUNNER_TEMP/staging-key.pem"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext 'subjectAltName=IP:127.0.0.1' -keyout "$TEST_TLS_KEY" -out "$SSL_CERT_FILE" 2>/dev/null
+          CI_RECRUITMENT_E2E=1 node public_site/runtime.test.mjs
       - name: Check both languages at desktop and phone widths against Workers Static Assets
         run: |
           cd public_site
@@ -85,3 +87,30 @@ jobs:
           trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
           curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8787/ar/ > /dev/null || { cat "$RUNNER_TEMP/wrangler.log"; exit 1; }
           node browser.test.mjs
+
+      - name: Full Django suite
+        run: python manage.py test --settings=config.settings.development
+
+  windows-schedule:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Register and inspect the isolated task on the disposable CI runner
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m venv .venv
+          try {
+            .\scripts\install_recruitment_sync.ps1
+            $task = Get-ScheduledTask -TaskName 'DELISKY Recruitment Sync'
+            if ($task.Settings.MultipleInstances -ne 'IgnoreNew') { throw 'Concurrent launches are enabled' }
+            if ($task.Principal.LogonType -ne 'S4U') { throw 'Unexpected logon type' }
+            if ($task.Settings.ExecutionTimeLimit -ne 'PT10M') { throw 'Unexpected execution limit' }
+            if ('PT5M' -notin $task.Triggers.Repetition.Interval) { throw 'Missing periodic trigger' }
+            if ('MSFT_TaskBootTrigger' -notin $task.Triggers.CimClass.CimClassName) { throw 'Missing boot trigger' }
+            .\scripts\check_recruitment_sync.ps1
+          } finally {
+            if (Get-ScheduledTask -TaskName 'DELISKY Recruitment Sync' -ErrorAction SilentlyContinue) {
+              .\scripts\uninstall_recruitment_sync.ps1
+            }
+          }

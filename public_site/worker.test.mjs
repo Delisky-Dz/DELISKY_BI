@@ -111,3 +111,10 @@ test('storage outage never shows success',async t=>{
   f.delete('cv');
   assert.equal((await worker.fetch(apply(f),env)).status,503);
 });
+
+test('malformed addresses cannot leave non-importable applications in D1',()=>{
+  for(const address of ['a..b@example.com','a@bad-.example','bad@a.1','bad@.example']){
+    const f=form(); f.set('email',address); assert.throws(()=>validate(f));
+  }
+  const f=form(); f.set('email','test+jobs@example.com'); assert.equal(validate(f).email,'test+jobs@example.com');
+});
