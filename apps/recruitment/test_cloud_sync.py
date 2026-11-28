@@ -62,6 +62,19 @@ class CloudSyncTests(TransactionTestCase):
         self.assertEqual(self.counts["ACKED"],0)
         self.assertFalse(JobApplication.objects.exists())
 
+    def test_partial_file_left_by_interrupted_write_can_recover(self):
+        from pathlib import Path
+        blob = b"%PDF-complete"
+        self.row["cv_sha256"] = hashlib.sha256(blob).hexdigest()
+        self.transport.request.return_value = blob
+        with tempfile.TemporaryDirectory() as folder, override_settings(MEDIA_ROOT=folder):
+            partial = Path(folder, "recruitment/cv/2026/01", self.row["cloud_submission_id"] + ".pdf")
+            partial.parent.mkdir(parents=True)
+            partial.write_bytes(b"%PD")
+            self.assertTrue(import_row(self.transport, self.row))
+            with JobApplication.objects.get().cv.open() as pdf:
+                self.assertEqual(pdf.read(), blob)
+
     def test_cv_download_failure(self):
         self.row["cv_sha256"]="missing"
         self.transport.request.side_effect=OSError()

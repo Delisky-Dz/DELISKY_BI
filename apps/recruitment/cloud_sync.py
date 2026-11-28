@@ -78,11 +78,12 @@ def import_row(client, row):
     if files:
         storage = obj.cv.storage
         name = f"recruitment/cv/{stamp:%Y/%m}/{ident}.pdf"
+        reuse = False
         if storage.exists(name):
             with storage.open(name, "rb") as previous:
-                if hashlib.file_digest(previous, "sha256").hexdigest() != row["cv_sha256"]:
-                    raise ValueError("Stored CV checksum mismatch")
-        else:
+                reuse = hashlib.file_digest(previous, "sha256").hexdigest() == row["cv_sha256"]
+        if not reuse:
+            # FileSystemStorage chooses a fresh name if a torn write survives.
             name = storage.save(name, files["cv"])
         obj.cv = name
     with transaction.atomic(durable=True):
