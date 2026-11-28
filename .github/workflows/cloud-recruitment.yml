@@ -71,3 +71,17 @@ jobs:
       - run: python manage.py makemigrations --check --dry-run --settings=config.settings.development
       - run: python manage.py test apps.recruitment --settings=config.settings.development
       - run: python manage.py test --settings=config.settings.development
+
+      - name: Exercise workerd with local D1 and private R2
+        run: |
+          npm install --no-save --no-package-lock miniflare@4 wrangler@4 playwright-core@1
+          node public_site/runtime.test.mjs
+      - name: Check both languages at desktop and phone widths against Workers Static Assets
+        run: |
+          cd public_site
+          sed -e 's/REPLACE_WITH_PREVIEW_ID/00000000-0000-0000-0000-000000000001/g' -e 's/REPLACE_WITH_PREVIEW_HOST/127.0.0.1/g' -e 's/REPLACE_WITH_PUBLIC_SITE_KEY/test-key/g' wrangler.example.jsonc > wrangler.preview.jsonc
+          ../node_modules/.bin/wrangler dev --local --config wrangler.preview.jsonc --port 8787 > "$RUNNER_TEMP/wrangler.log" 2>&1 &
+          worker_pid=$!
+          trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8787/ar/ > /dev/null || { cat "$RUNNER_TEMP/wrangler.log"; exit 1; }
+          node browser.test.mjs

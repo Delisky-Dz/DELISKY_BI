@@ -32,7 +32,7 @@ for lang in ("ar", "en"):
         for route, (template, context) in pages.items():
             html = render_to_string(template, context).replace('https://app.delisky-dz.com"', 'https://app.delisky-dz.com/"')
             if route.endswith("apply"):
-                html = html.replace("</form>", '<input type="hidden" name="submission_key" value="FORM_UUID"></form>')
+                html = html.replace("novalidate", "").replace("</form>", '<input type="hidden" name="submission_key" value="FORM_UUID"></form>')
             target = out / lang / route / "index.html"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(html, encoding="utf-8")

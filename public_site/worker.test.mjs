@@ -90,3 +90,24 @@ test('drivers require all licence details and a valid phone',()=>{
     f.set('phone','123'); assert.throws(()=>validate(f));
   }
 });
+
+test('lost success redirect can retry a spent token for the identical submission',async t=>{
+  const {env}=fixture(), f=form();
+  const verifier=t.mock.method(globalThis,'fetch',async()=>Response.json({success:true,hostname:'preview.example'}));
+  assert.equal((await worker.fetch(apply(f),env)).status,303);
+  verifier.mock.mockImplementation(async()=>Response.json({success:false,'error-codes':['timeout-or-duplicate']}));
+  assert.equal((await worker.fetch(apply(f),env)).status,303);
+  f.set('first_name','Different');
+  assert.equal((await worker.fetch(apply(f),env)).status,409);
+});
+test('storage outage never shows success',async t=>{
+  const {env,db}=fixture(), f=form();
+  t.mock.method(globalThis,'fetch',async()=>Response.json({success:true,hostname:'preview.example'}));
+  f.set('cv',new File(['%PDF-test'],'x.pdf',{type:'application/pdf'}));
+  env.CV.put=()=>{throw new Error('offline')};
+  assert.equal((await worker.fetch(apply(f),env)).status,503);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM applications').get().n,0);
+  db.close();
+  f.delete('cv');
+  assert.equal((await worker.fetch(apply(f),env)).status,503);
+});

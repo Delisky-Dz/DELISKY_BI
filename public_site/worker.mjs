@@ -65,27 +65,41 @@ async function submit(req, env, url, lang) {
   catch { return reply('Invalid form',total>maximum?413:400); }
   const key=form.get('submission_key'), token=form.get('cf-turnstile-response');
   if (!uuid.test(key) || typeof token!=='string' || !token || token.length>2048) return reply('Invalid form',400);
+  const payload=validate(form), cv=await pdf(form);
+  const encoded=JSON.stringify(payload), checksum=cv?await hash(cv):null;
+  const success=()=>new Response(null,{status:303,headers:{...privateHeaders,Location:'/'+lang+'/careers/success/'}});
+  async function previous() {
+    const row=await env.DB.prepare('SELECT payload,cv_sha256 FROM applications WHERE submission_key=?').bind(key).first();
+    if (!row) return null;
+    return row.payload===encoded && row.cv_sha256===checksum ? success() : reply('Submission conflict',409);
+  }
   if(!env.TURNSTILE_SECRET) return reply('Service unavailable',503);
   const check=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{
     method:'POST',body:new URLSearchParams({secret:env.TURNSTILE_SECRET,response:token}),signal:AbortSignal.timeout(8000)
   });
   if (!check.ok) return reply('Verification unavailable',503);
   const result=await check.json();
-  if (!result.success || result.hostname!==env.PUBLIC_HOST) return reply(lang==='ar'?'تعذّر التحقق. أعد المحاولة.':'Verification failed. Please retry.',403);
-  const payload=validate(form), cv=await pdf(form);
-  const success=()=>new Response(null,{status:303,headers:{...privateHeaders,Location:'/'+lang+'/careers/success/'}});
-  if (await env.DB.prepare('SELECT 1 FROM applications WHERE submission_key=?').bind(key).first()) return success();
-  const id=crypto.randomUUID(), objectKey=cv?'cv/'+id+'.pdf':null, checksum=cv?await hash(cv):null;
+  if (!result.success && result['error-codes']?.includes('timeout-or-duplicate')) {
+    const replay=await previous();
+    if (replay) return replay;
+  }
+  if (!result.success || result.hostname!==url.hostname) return reply(lang==='ar'?'تعذّر التحقق. أعد المحاولة.':'Verification failed. Please retry.',403);
+  const existing=await previous();
+  if (existing) return existing;
+  const id=crypto.randomUUID(), objectKey=cv?'cv/'+id+'.pdf':null;
   if (cv) await env.CV.put(objectKey,cv,{httpMetadata:{contentType:'application/pdf'}});
   // Keep an object on ambiguous D1 failure: the insert may have committed.
   const inserted=await env.DB.prepare(`INSERT INTO applications(cloud_submission_id,submission_key,payload,cv_key,cv_sha256,submitted_at)
-    VALUES(?,?,?,?,?,?) ON CONFLICT(submission_key) DO NOTHING`).bind(id,key,JSON.stringify(payload),objectKey,checksum,new Date().toISOString()).run();
-  if (cv && !inserted.meta.changes) await env.CV.delete(objectKey);
+    VALUES(?,?,?,?,?,?) ON CONFLICT(submission_key) DO NOTHING`).bind(id,key,encoded,objectKey,checksum,new Date().toISOString()).run();
+  if (!inserted.meta.changes) {
+    if (cv) await env.CV.delete(objectKey);
+    return await previous() ?? reply('Retry',503);
+  }
   return success();
 }
 export default {async fetch(req,env) {
   const url=new URL(req.url);
-  if (url.hostname!==env.PUBLIC_HOST) return reply('Unknown host',404);
+  if (!String(env.PUBLIC_HOST??'').split(',').map(h=>h.trim()).includes(url.hostname)) return reply('Unknown host',404);
   const lang=url.pathname.split('/')[1];
   try {
     if (url.pathname.startsWith('/sync/')) return await sync(req,env,url);

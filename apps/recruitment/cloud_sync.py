@@ -74,6 +74,17 @@ def import_row(client, row):
         raise ValueError("Invalid application")
     obj = form.save(commit=False)
     obj.cloud_submission_id = ident
+    # Reuse a complete attachment left by a crash before the database commit.
+    if files:
+        storage = obj.cv.storage
+        name = f"recruitment/cv/{stamp:%Y/%m}/{ident}.pdf"
+        if storage.exists(name):
+            with storage.open(name, "rb") as previous:
+                if hashlib.file_digest(previous, "sha256").hexdigest() != row["cv_sha256"]:
+                    raise ValueError("Stored CV checksum mismatch")
+        else:
+            name = storage.save(name, files["cv"])
+        obj.cv = name
     with transaction.atomic(durable=True):
         obj.save()
         JobApplication.objects.filter(pk=obj.pk).update(submitted_at=stamp)

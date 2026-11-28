@@ -7,7 +7,7 @@ export function validate(form) {
     const raw = form.get(name) ?? '';
     if (typeof raw !== 'string') throw new Invalid(name);
     const value = raw.trim();
-    if ((!optional && !value) || [...value].length > max) throw new Invalid(name);
+    if (value.includes('\0') || (!optional && !value) || [...value].length > max) throw new Invalid(name);
     return data[name] = value;
   }
   function integer(name) {

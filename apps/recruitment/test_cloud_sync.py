@@ -4,7 +4,10 @@ import tempfile
 import uuid
 from unittest.mock import Mock, patch
 from django.core.management import call_command, CommandError
-from django.db import DatabaseError
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.db import DatabaseError, connection
+from django.urls import reverse
 from django.test import TransactionTestCase, override_settings
 
 from .cloud_sync import Client, sync_batch, import_row
@@ -65,6 +68,57 @@ class CloudSyncTests(TransactionTestCase):
         with self.assertRaises(OSError):
             import_row(self.transport,self.row)
         self.assertFalse(JobApplication.objects.exists())
+
+    def test_rollback_after_insert_and_storage_failure(self):
+        with patch("django.db.models.query.QuerySet.update", side_effect=DatabaseError()):
+            with self.assertRaises(DatabaseError):
+                import_row(self.transport, self.row)
+        self.assertFalse(JobApplication.objects.exists())
+        self.transport.request.return_value = b"%PDF-test"
+        self.row["cv_sha256"] = hashlib.sha256(b"%PDF-test").hexdigest()
+        with tempfile.TemporaryDirectory() as folder, override_settings(MEDIA_ROOT=folder):
+            with patch("django.core.files.storage.FileSystemStorage.save", side_effect=OSError()):
+                with self.assertRaises(OSError):
+                    import_row(self.transport, self.row)
+            self.assertFalse(JobApplication.objects.exists())
+
+    def test_import_visible_in_existing_accountant_views(self):
+        import_row(self.transport, self.row)
+        obj = JobApplication.objects.get()
+        user = get_user_model().objects.create_user(username="cloud-accountant")
+        user.groups.add(Group.objects.get_or_create(name="Accountant")[0])
+        self.client.force_login(user)
+        for view, args in [("list", []), ("detail", [obj.pk])]:
+            response = self.client.get(reverse("recruitment_accountant:" + view, args=args))
+            self.assertContains(response, "Candidate")
+
+    def test_busy_command_never_fetches(self):
+        from io import StringIO
+        from apps.recruitment.management.commands import sync_cloud_recruitment as command
+        fake = Mock(vendor="postgresql", settings_dict={"NAME": "delisky_bi"})
+        from unittest.mock import MagicMock
+        fake.cursor.return_value = MagicMock()
+        fake.cursor.return_value.__enter__.return_value.fetchone.return_value = ("delisky_bi", False)
+        out = StringIO()
+        with override_settings(SETTINGS_MODULE="config.settings.production"), patch.object(
+            command, "connection", fake
+        ), patch.object(command, "Client"), patch.object(command, "sync_batch") as fetch:
+            call_command("sync_cloud_recruitment", stdout=out)
+        self.assertIn("RESULT=BUSY", out.getvalue())
+        fetch.assert_not_called()
+
+    def test_postgres_lock_excludes_a_second_connection(self):
+        other = connection.copy()
+        try:
+            with connection.cursor() as one, other.cursor() as two:
+                one.execute("SELECT pg_advisory_lock(731124896)")
+                try:
+                    two.execute("SELECT pg_try_advisory_lock(731124896)")
+                    self.assertFalse(two.fetchone()[0])
+                finally:
+                    one.execute("SELECT pg_advisory_unlock(731124896)")
+        finally:
+            other.close()
 
     def test_configuration_guards(self):
         with self.assertRaises(CommandError):
