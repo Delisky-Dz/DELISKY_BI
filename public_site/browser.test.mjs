@@ -17,6 +17,7 @@ try {
         if (!route) {
           await page.locator('img').evaluateAll(imgs=>Promise.all(imgs.map(im=>{im.loading='eager';return im.decode();})));
         } else if(route.includes('apply')){
+          assert.equal(res.headers()['referrer-policy'],'same-origin');
           assert.match(await page.locator('[name=submission_key]').inputValue(),/^[0-9a-f-]{36}$/);
           assert.equal(await page.locator('.cf-turnstile').getAttribute('data-sitekey'),'test-key');
         }
