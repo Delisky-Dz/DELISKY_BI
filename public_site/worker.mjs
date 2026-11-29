@@ -4,6 +4,7 @@ const encode = new TextEncoder();
 const hex = buffer => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2,'0')).join('');
 const hash = async bytes => hex(await crypto.subtle.digest('SHA-256', bytes));
 const privateHeaders = {'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'};
+const formHeaders = {...privateHeaders,'Referrer-Policy':'same-origin'};
 const reply = (message,status) => new Response(message,{status,headers:privateHeaders});
 const json = data => Response.json(data,{headers:privateHeaders});
 
@@ -112,7 +113,7 @@ export default {async fetch(req,env) {
     if (!apply || !asset.ok || req.method==='HEAD') return asset;
     if (!/^[A-Za-z0-9_-]+$/.test(env.SITE_KEY??'')) return reply('Service unavailable',503);
     return new Response((await asset.text()).replace('FORM_UUID',crypto.randomUUID()).replace('SITE_KEY_PLACEHOLDER',env.SITE_KEY),
-      {headers:{...privateHeaders,'Content-Type':'text/html; charset=utf-8'}});
+      {headers:{...formHeaders,'Content-Type':'text/html; charset=utf-8'}});
   } catch(error) {
     if (error instanceof Invalid) return reply((lang==='ar'?'راجع الحقل ثم ارجع للاستمارة: ':'Check this field and return to the form: ')+error.message,422);
     return reply(lang==='ar'?'الخدمة غير متاحة مؤقتًا. أعد المحاولة.':'Temporarily unavailable. Please retry.',503);
